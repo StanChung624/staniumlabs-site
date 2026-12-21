@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 140">
+  <path fill="#bfE2d8" d="M0 92Q65 24 125 72T279 54T460 18L560 65V140H0"/>
+  <path fill="#99cdbf" d="M0 112Q86 68 154 91T353 58T560 75V140H0"/>
+  <defs>
+    <g id="wheel">
+      <circle r="9" fill="#263a46"/>
+      <circle r="3.5" fill="#e0efed"/>
+    </g>
+  </defs>
+  <g transform="translate(0 116) rotate(-4)">
+    <path fill="#7cb9a9" d="M0 0H560V90H0Z"/>
+    <path stroke="#435966" stroke-width="23" d="M-2 11H560"/>
+    <path stroke="#e8f6ef" stroke-width="3" stroke-dasharray="19 15" d="M0 11H560"/>
+    <g transform="translate(26 -9)">
+      <path fill="#ff6c5d" d="M0 0v-23h10l5 9h15l10-10h9l8 11 17 6 3 7Z"/>
+      <path fill="#233844" d="M31-14l10-8h6l6 8Z"/>
+      <use href="#wheel" x="16"/><use href="#wheel" x="60"/>
+    </g>
+    <g transform="translate(118 -9)">
+      <path fill="#228aea" d="M0 0v-15l11-20h32l16 17 10 4 3 14Z"/>
+      <path fill="#233844" d="M9-18l6-13h12v13Zm22 0v-13h10l12 13Z"/>
+      <use href="#wheel" x="15"/><use href="#wheel" x="57"/>
+    </g>
+    <g transform="translate(209 -9)">
+      <path fill="#ffca36" d="M0 0v-17l8-17h35l14 16 15 5v13Z"/>
+      <path fill="#233844" d="M8-18l4-12h13v12Zm21 0v-12h12l10 12Z"/>
+      <use href="#wheel" x="15"/><use href="#wheel" x="57"/>
+      <path fill="white" d="M20-40a16 16 0 1 1 10 3l-12 2Z"/>
+      <path fill="#eda719" d="M28-62l14 9-14 9Z"/>
+    </g>
+  </g>
+</svg>
