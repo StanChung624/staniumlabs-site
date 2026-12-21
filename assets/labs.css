@@ -1,0 +1,69 @@
+
+*{box-sizing:border-box}
+body{margin:0;background:#fcfcfa;color:#182723;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang TC",sans-serif}
+main,header,footer{width:min(1150px,91%);margin:auto}
+header,footer,.logo{display:flex;align-items:center;justify-content:space-between}
+header{height:88px;border-bottom:1px solid #dedfda}
+.logo{gap:12px;font:bold 23px Arial;letter-spacing:-1px}
+.logo b{font:700 23px/1 Arial;letter-spacing:-1.6px;border-radius:9px;color:white;background:#124f41;padding:12px 11px 7px 7px;position:relative}
+.logo b:after{content:"";position:absolute;right:6px;top:6px;width:5px;height:5px;background:#c3f495;border-radius:50%}
+a{color:inherit;text-decoration:none}
+header>a:last-child{font-size:14px;font-weight:600}
+header a:hover,footer a:hover{text-decoration:underline}
+h1{margin:52px 0 34px;font-size:clamp(36px,4.2vw,62px);line-height:1.25;letter-spacing:-.05em}
+h1 span{color:#297e64}
+section{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+.card{background:#dbefea;border-radius:30px;isolation:isolate;position:relative;overflow:hidden;padding:7%;min-height:410px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;container-type:inline-size}
+.food{background:#fff0db;color:#482a19}
+.icon{width:15%;border-radius:24%;box-shadow:0 4px 10px #0001}
+.phone{position:absolute;width:42%;right:2%;top:16%;border:6px solid #182321;border-radius:4.5cqw;box-shadow:0 10px 28px #25393732;transform:rotate(7deg);transition:transform .35s;z-index:-1}
+.food .phone{border-color:#453a33}
+.card:hover .phone,.card:focus-visible .phone{transform:translateY(-12px) rotate(3deg)}
+h2{font-size:6.35cqw;line-height:1.2;margin:26px 0 10px;letter-spacing:-.045em}
+p{font-size:3.65cqw;line-height:1.75;margin:0 0 30px}
+.go{background:#124f41;color:white;font-weight:600;padding:11px 19px;border-radius:50px;font-size:15px}
+.food .go{background:#98451c}
+.go i{font:18px Arial;margin-left:14px}
+.scene{position:absolute;bottom:0;left:0;width:100%;z-index:-2}
+footer{margin:42px auto;padding-top:20px;border-top:1px solid #dedfda;color:#54615c;font-size:14px}
+
+@media(max-width:950px){.card{min-height:340px}
+.phone{border-width:4px}
+}
+@media(max-width:760px){section{grid-template-columns:1fr;gap:16px}
+header{height:70px}
+.logo{font-size:20px}
+h1{margin:32px 0 24px;font-size:6.25vw}
+.card{border-radius:22px;min-height:73vw}
+h2{margin-top:16px}
+p{font-size:4.3cqw;margin-bottom:19px}
+.go{padding:8px 14px;font-size:14px}
+footer{font-size:12px;margin-top:24px}
+.phone{top:11%}
+}
+@media(prefers-reduced-motion:reduce){.phone{transition:none}
+}
+
+
+.switch{margin-left:auto;margin-right:24px;font-weight:600;font-size:14px;border:1px solid #c9d6ce;border-radius:24px;padding:5px 13px}
+
+html:lang(en) .card p{max-width:53%;font-size:clamp(14px,3.85cqw,19px);line-height:1.45}
+
+html:lang(en) .go{font-size:clamp(13px,3.4cqw,16px);padding:10px 15px}
+
+@media(max-width:760px){html:lang(en) h1{font-size:8vw}
+html:lang(en) h1 span{display:block}
+html:lang(en) .card{min-height:320px}
+html:lang(en) .phone{top:17%}
+}
+
+@media(max-width:480px){header>a:last-child{display:none}
+.switch{margin-right:0}
+html:lang(en) .go i{margin-left:6px}
+}
+
+@media(max-width:370px){footer{font-size:11px}
+html:lang(en) .go{padding:8px 10px}
+}
+
+

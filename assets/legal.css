@@ -1,0 +1,13 @@
+.legal header,.legal footer{max-width:840px}
+.legal main{display:block;max-width:720px;padding:44px 0 26px;text-align:left;overflow-wrap:anywhere}
+.legal .app{font-size:18px}
+.legal .app img{display:block;width:36px;border-radius:24%}
+.legal h1{font-size:clamp(31px,5vw,50px);margin:18px 0 8px;line-height:1.15}
+.legal time{color:#75593f;font-size:14px}
+.legal h2{font-size:clamp(20px,3vw,24px);margin:32px 0 10px;line-height:1.35;letter-spacing:-.02em}
+.legal p,.legal li{font-size:17px;line-height:1.8;color:#483529;margin:10px 0}
+.legal ul{padding-left:1.35em}
+.legal li::marker{color:#be4a16}
+.legal main a{text-decoration:underline;text-underline-offset:3px;color:#95380e}
+.legal .contact{padding:18px 22px;border-radius:20px;background:var(--pane);box-shadow:var(--rim);margin-top:32px}
+@media(max-width:540px){.legal main{padding-top:30px}.legal p,.legal li{font-size:16px}}

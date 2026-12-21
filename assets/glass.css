@@ -1,0 +1,44 @@
+:root{
+ --rim: inset 0 1.5px 2px #fffe,inset 1px 0 2px #fffa,inset -1px -2px 3px #ffffff85,0 0 0 1px #31403d0a,0 8px 22px #1b463410;
+ --pane: linear-gradient(128deg,#ffffffa6,#ffffff36 44%,#ffffff80);
+}
+body.labs,body.meals{min-height:100vh;background:radial-gradient(ellipse at 15% 15%,#cdeeeab5,transparent 44%),radial-gradient(ellipse at 92% 35%,#ffe4c5aa,transparent 43%),#fafbf8}
+body.meals{background:radial-gradient(ellipse at 85% 20%,#ffdfbcb0,transparent 46%),radial-gradient(ellipse at 8% 95%,#fae8b2a0,transparent 43%),#fffaf4}
+:is(.labs,.meals) header,.switch,.buttons,.lang{
+ background:var(--pane);box-shadow:var(--rim);border:none;
+ -webkit-backdrop-filter:blur(19px) saturate(145%);backdrop-filter:blur(19px) saturate(145%)
+}
+:is(.labs,.meals) header{border-radius:100px;margin-top:24px;padding:12px 24px 12px 14px;height:auto;min-height:68px}
+.meals header{padding:12px 14px 12px 22px}
+.switch{padding:7px 17px;transition:background-color .2s}
+.switch:hover{background-color:white}
+.logo b,.go,.download,.btn.primary{background-image:linear-gradient(170deg,#ffffff45,transparent 48%,#ffffff12);box-shadow:inset 1px 2px 3px #ffffff80,inset 0 -1px 2px #0003,0 4px 12px #173a2c20}
+.card{background:linear-gradient(120deg,#e6f7f3a6,#c7e8dfd9),radial-gradient(circle at 82% 25%,#91d8ca,transparent 52%);box-shadow:var(--rim);border:1px solid #ffffffcf}
+.food{background:linear-gradient(120deg,#fff5e8e6,#ffe2b999),radial-gradient(circle at 84% 38%,#ffae6a,transparent 58%)}
+.card:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset -1px -1px 3px #fffc,inset 1px 1px 2px white}
+.card .go{display:inline-flex;align-items:center;gap:12px;padding:6px 6px 6px 17px}
+.card .go i{margin:0;border-radius:50%;display:grid;place-items:center;width:32px;height:32px;background:var(--pane);box-shadow:inset 0 1px 2px white;color:#103e34}
+.food .go i{color:#482a19}
+.card:hover .go i{background-color:#fffa}
+.buttons{border-radius:40px;padding:5px;gap:0}
+.buttons button{flex:1;border:0;margin:0;padding:9px 3px;border-radius:40px}
+.buttons button[aria-pressed=true]{background:linear-gradient(#ffffffde,#fff4e5aa);box-shadow:var(--rim),0 2px 6px #69341616}
+.lang{background-color:#05273688;background-image:linear-gradient(155deg,#fff3,transparent 70%);box-shadow:inset 0 1px 2px #fffa,0 0 0 1px #fff6}
+a:focus-visible,button:focus-visible{outline:3px solid #177d67;outline-offset:4px}
+@media(max-width:950px){
+ .card .go,.labs:lang(en) .go{padding:5px 5px 5px 12px;gap:6px;font-size:13px}
+ .card .go i{width:26px;height:26px}
+ .buttons button{font-size:14px}
+}
+@media(max-width:540px){
+ :is(.labs,.meals) header{margin-top:14px;min-height:58px;padding:8px 10px}
+ .switch{padding:6px 11px}
+ .meals header{padding-left:14px}
+ .meals .app{font-size:15px}
+}
+@media(max-width:380px){
+ .meals header{font-size:12px}.app img{display:none}
+ .buttons button{font-size:12px}
+ .labs:lang(en) .go{font-size:12px;gap:4px}
+}
+@media(prefers-reduced-transparency:reduce){:is(.labs,.meals) header,.switch,.buttons{background:#fff}}
