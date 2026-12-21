@@ -35,3 +35,4 @@ dt{font-weight:700}
 .skip:focus{transform:none}
 @media(max-width:38rem){.cards{grid-template-columns:1fr}header{padding-block:.85rem}}
 .app-name,.brand,.policy-title{white-space:nowrap}
+.brand img{vertical-align:middle;border-radius:24%;margin-right:9px}

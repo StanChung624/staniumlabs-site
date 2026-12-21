@@ -7,7 +7,7 @@
 <meta name="description" content="Find meal ideas based on your baby’s age and what you have on hand. Save recipes and keep a feeding diary.">
 <link rel="icon" href="../babyicon.webp">
 <link rel="stylesheet" href="../assets/meals.css"><link rel="stylesheet" href="../assets/glass.css">
-</head>
+<link rel="stylesheet" href="../assets/products.css"></head>
 <body class="meals">
 <header><a href="index.html">← Stanium Labs</a><div class="app"><img src="../babyicon.webp" alt="">BabyEatGood</div><a class="switch" lang="zh-Hant" href="../baby.html">繁中</a></header>
 <main>
@@ -40,9 +40,24 @@
 <path stroke="#e9a23d" stroke-width="7" d="M404 111l16-29m3 44 27-10M86 285l-18-10m16 28-22 6"/>
 <g fill="#fff9dd"><circle cx="439" cy="220" r="9"/><circle cx="105" cy="227" r="6"/><circle cx="399" cy="454" r="10"/></g>
 </svg>
+<button class="enlarge" type="button" aria-haspopup="dialog" aria-label="Enlarge current app screenshot">
 <img id="screen" src="../baby-assets/fridge-en.png" alt="Pumpkin, carrot and rice selected in the fridge">
+<span class="zoom-hint"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M6 10h8M10 6v8"/></svg>Enlarge</span>
+</button>
 </figure>
 </main>
-<footer><strong>© Stanium Labs</strong><nav><a href="../waymate/en/index.html">WayMate</a><a href="mailto:support@staniumlabs.com">Support</a><a href="baby-privacy.html">Privacy Policy</a><a href="baby-terms.html">Terms of Use</a></nav></footer>
+<dialog class="viewer" aria-labelledby="viewer-title">
+  <div class="tools"><strong id="viewer-title"></strong>
+    <button type="button" class="magnify" aria-pressed="false">Zoom</button>
+    <button type="button" class="dismiss" autofocus>Close ×</button>
+  </div>
+  <div class="image-area" tabindex="0"><img alt=""></div>
+</dialog>
+<a class="related to-waymate" href="../waymate/en/index.html">
+  <img src="../waymate/images/original_icon.png" alt="" width="58" height="58">
+  <span><small>More from Stanium Labs</small><strong>WayMate</strong>Traveling in separate cars? See where everyone is and where to meet next.</span>
+  <span aria-hidden="true">→</span>
+</a>
+<footer><strong>© Stanium Labs</strong><nav><a href="mailto:support@staniumlabs.com">Support</a><a href="baby-privacy.html">Privacy Policy</a><a href="baby-terms.html">Terms of Use</a></nav></footer>
 <script src="../assets/meals.js"></script>
 </body></html>

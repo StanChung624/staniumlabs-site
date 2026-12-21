@@ -55,7 +55,7 @@ figure{position:relative;margin:0;isolation:isolate;display:grid;place-items:cen
 
 figure:before{content:"";position:absolute;z-index:-2;width:95%;aspect-ratio:1;background:#ffdfb1;border-radius:53% 47% 46% 54%/61% 49% 51% 39%;transform:rotate(-16deg)}
 
-figure svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+figure > svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
 
 #screen{width:clamp(222px,21vw,264px);border:6px solid #362c27;box-shadow:0 18px 22px #924c181e,0 35px 70px #80411b29,0 0 0 2px #cebca3;border-radius:39px;display:block;height:auto;box-sizing:content-box}
 

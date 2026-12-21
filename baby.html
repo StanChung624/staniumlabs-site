@@ -7,7 +7,7 @@
 <meta name="description" content="挑選冰箱裡的食材，讓吃飽寶依寶寶的月齡提供副食品靈感。從料理步驟到餐後反應，一起記下每次嘗試。">
 <link rel="icon" href="babyicon.webp">
 <link rel="stylesheet" href="assets/meals.css"><link rel="stylesheet" href="assets/glass.css">
-</head>
+<link rel="stylesheet" href="assets/products.css"></head>
 <body class="meals">
 <header><a href="index.html">← Stanium Labs</a><div class="app"><img src="babyicon.webp" alt="">吃飽寶</div><a class="switch" lang="en" href="en/baby.html">English</a></header>
 <main>
@@ -40,9 +40,24 @@
 <path stroke="#e9a23d" stroke-width="7" d="M404 111l16-29m3 44 27-10M86 285l-18-10m16 28-22 6"/>
 <g fill="#fff9dd"><circle cx="439" cy="220" r="9"/><circle cx="105" cy="227" r="6"/><circle cx="399" cy="454" r="10"/></g>
 </svg>
+<button class="enlarge" type="button" aria-haspopup="dialog" aria-label="放大目前的 App 畫面">
 <img id="screen" src="baby-assets/fridge-zh.png" alt="冰箱裡已選取南瓜、紅蘿蔔和白飯">
+<span class="zoom-hint"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M6 10h8M10 6v8"/></svg>放大畫面</span>
+</button>
 </figure>
 </main>
-<footer><strong>© Stanium Labs</strong><nav><a href="waymate/index.html">WayMate路伴</a><a href="mailto:support@staniumlabs.com">使用支援</a><a href="baby-privacy.html">隱私權政策</a><a href="baby-terms.html">使用條款</a></nav></footer>
+<dialog class="viewer" aria-labelledby="viewer-title">
+  <div class="tools"><strong id="viewer-title"></strong>
+    <button type="button" class="magnify" aria-pressed="false">放大</button>
+    <button type="button" class="dismiss" autofocus>關閉 ×</button>
+  </div>
+  <div class="image-area" tabindex="0"><img alt=""></div>
+</dialog>
+<a class="related to-waymate" href="waymate/index.html">
+  <img src="waymate/images/original_icon.png" alt="" width="58" height="58">
+  <span><small>探索 Stanium Labs</small><strong>WayMate路伴</strong>分車出遊，隨時掌握隊友動態和下一站集合地點。</span>
+  <span aria-hidden="true">→</span>
+</a>
+<footer><strong>© Stanium Labs</strong><nav><a href="mailto:support@staniumlabs.com">使用支援</a><a href="baby-privacy.html">隱私權政策</a><a href="baby-terms.html">使用條款</a></nav></footer>
 <script src="assets/meals.js"></script>
 </body></html>
