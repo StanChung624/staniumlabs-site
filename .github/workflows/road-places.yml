@@ -1,0 +1,72 @@
+name: Road places
+on:
+  schedule:
+    - cron: '37 2 3 * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: road-places-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Prepare places
+        id: update
+        run: |
+          status=0
+          python3 tools/road-places/update.py "$RUNNER_TEMP/places" || status=$?
+          case "$status" in
+            0) echo 'changed=true' >> "$GITHUB_OUTPUT" ;;
+            3) ;;
+            *) exit 1 ;;
+          esac
+      - name: Show report
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/places/report.md"
+          if test -s "$report"; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '更新失敗，未產生報告。請查看執行紀錄。' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Propose changes
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: road-places-update
+          TITLE: WayMate 每月地點更新
+        run: |
+          report="$RUNNER_TEMP/places/report.md"
+          git switch -C "$BRANCH"
+          git add -- waymate/places/
+          git -c user.name='github-actions[bot]' -c user.email='' commit -m "$TITLE" -- waymate/places/
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+
+          pr=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base=main \
+            -f "head=$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+            --jq '.[] | select(.head.repo.id == .base.repo.id) | .number')
+          if test -n "$pr"; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$pr" -F "body=@$report" --silent
+          elif ! gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$report"; then
+            issue=$(gh issue list --author 'github-actions[bot]' --state open --search '"WayMate 每月地點更新" in:title' --json number,title --jq '.[] | select(.title == "WayMate 每月地點更新") | .number' | head -1)
+            body="$RUNNER_TEMP/issue.md"
+            cp "$report" "$body"
+            printf '\n\n[比較變動並建立 PR](%s/%s/compare/main...%s?expand=1)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BRANCH" >> "$body"
+            if test -n "$issue"; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" -F "body=@$body" --silent
+            else
+              gh issue create --title "$TITLE" --body-file "$body"
+            fi
+          fi
