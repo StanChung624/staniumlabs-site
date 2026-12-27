@@ -95,7 +95,7 @@ def store_name(tags, brand):
         text = re.sub(r"(門市|店)(?:\1)+$", r"\1", text)
         # Han characters with a few letters or digits. Anything else is no branch name.
         if not re.fullmatch(r"[㐀-鿿0-9A-Za-z]+", text) or len(re.findall(r"[A-Za-z]", text)) > 6 or len(re.findall(r"\d", text)) > 4: continue
-        if re.search(r"未知|不明|不詳|測試|電話|店長|先生|小姐|[停歇]業|關閉", text): continue
+        if re.search(r"未知|不明|不詳|測試|電話|^店長|先生|小姐|[停歇]業|關閉", text): continue
         if not re.search(r"[㐀-鿿]", text) or text in ("門市", "店", "超商", "商店"): continue
         if re.search(r"公司|企業社|股份|\d{5}|\d號|[路街巷弄段]\d|[縣市].+[區鄉鎮].+[路街]", text): continue
         # Ambiguous source labels: an unrelated business, co-brand or street.

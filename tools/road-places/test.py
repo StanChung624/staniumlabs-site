@@ -251,9 +251,9 @@ class Offline(unittest.TestCase):
 
     def test_untrusted_names(self):
         self.baseline()
-        self.named(["店長 王小明 0912 345 678", "東京駅 Tokyo Station", "とうきょう", "未知", "Fresh愿橋門市", "7-ELEVEN 中正二店"], "2025-02-01")
+        self.named(["店長 王小明 0912 345 678", "東京駅 Tokyo Station", "とうきょう", "未知", "Fresh愿橋門市", "全家 新店長春店"], "2025-02-01")
         self.run_update(0)
-        self.assertEqual(self.saved_names()[:6], ["", "", "", "", "Fresh愿橋門市", "中正二店"])
+        self.assertEqual(self.saved_names()[:6], ["", "", "", "", "Fresh愿橋門市", "新店長春店"])
 
     def test_closed_stations(self):
         stations = json.loads(CPC)
