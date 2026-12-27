@@ -23,7 +23,7 @@ def log_name(name):
 
 def hours(text):
     """Minutes after midnight, only for one plain daily range. Anything else counts as unknown."""
-    text = re.sub(r"^\s*Mo-Su,?(?:PH)?\s+", "", text)   # every day, written out
+    text = re.sub(r"^\s*Mo-Su(?:,PH)? +", "", text)   # every day, written out
     if text.strip() == "24/7": return 0, 1440
     m = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})", text.replace(" ", ""))
     if not m or int(m[2]) >= 60 or int(m[4]) >= 60: return None, None
@@ -100,7 +100,7 @@ FUEL = [
 ]
 SHOPS = {
     9: ("store", "Q11326216", r"萊爾富|Hi[- ]?Life"),
-    10: ("cafe", "Q37158", r"星巴克|Starbucks"),
+    10: ("cafe", "Q37158", r"(?:統一)?星巴克(?:咖啡)?|Starbucks(?:\s*Coffee)?"),
     11: ("fast_food", "Q38076", r"麥當勞|McDonald(?:['’]?s)?"),
     12: ("fast_food", "Q1204169", r"摩斯(?:漢堡)?|MOS\s*Burger"),
     13: ("fast_food", "Q524757", r"肯德基|(?<![a-z])KFC(?![a-z])"),
@@ -113,13 +113,20 @@ CPC_TEXT = re.compile(r"中油|中國石油|(?<![a-z])CPC(?![a-z])", re.I)
 def labels(t):
     return [t.get(k, "").strip() for k in ("brand", "name", "operator")]
 
+FACILITY = re.compile(r"停車|車位|入口|出口|出入[口處]|得來速|洗手間|廁所|充電|充換電|換電站|加水站|提款機|垃圾桶|電梯|樓梯|車道|取餐口|免下車|parking|entrance|exit|drive[ -]?thr|toilet|restroom|charging", re.I)
+
+def chain_label(value, pattern):
+    branch = r"[㐀-鿿0-9]{1,16}(?:店|餐廳|門市)"
+    return not FACILITY.search(value) and re.fullmatch(
+        rf"(?:{pattern})(?:\s*(?:{branch}|\({branch}\)|（{branch}）))?", value, re.I)
+
 def shop_brand(t):
     q = t.get("brand:wikidata", "").strip()
     amenity = t.get("amenity")
     if t.get("shop") == "convenience":
         if q in ("Q10891564", "Q1191685"): return 3
         if q == "Q259340": return 2
-        if not q and re.search("全家|familymart", t.get("brand", ""), re.I): return 3
+        if not q and chain_label(t.get("brand", "").strip(), r"全家(?:便利商店|超商)?|family\s*mart"): return 3
         kind = "store"
     elif amenity in ("fast_food", "restaurant"): kind = "fast_food"
     elif amenity == "cafe": kind = "cafe"
@@ -130,11 +137,8 @@ def shop_brand(t):
     for value in labels(t):
         for brand, (category, _, pattern) in SHOPS.items():
             if kind != category: continue
-            if amenity == "restaurant":
-                # Require a complete chain label, optionally followed by a branch.
-                if value == "摩斯": continue
-                pattern = rf"^(?:{pattern})(?:\s*[㐀-鿿0-9]{{1,16}}(?:店|餐廳|門市))?$"
-            if re.search(pattern, value, re.I): return brand
+            if amenity == "restaurant" and value == "摩斯": continue
+            if chain_label(value, pattern): return brand
     return None
 
 def fuel_brand(t):
@@ -176,6 +180,7 @@ def store_name(tags, brand, chain):
     fuel = brand in (4, 5, 6, 7, 8, 15)
     for key in ("branch", "name", "name:zh"):
         text = log_name(tags.get(key, "")).strip()
+        if FACILITY.search(text): return ""
         # Strip catalogue numbers, but keep digits that belong to a branch.
         text = re.sub(r"^\d{6}\s+|[-－]\d{6}$", "", text)
         text = re.sub(r"[（(][^()（）]*主題商店[）)]", "", text)
@@ -293,35 +298,27 @@ def fixed(rows):
             else: rows[i] = (rows[i][0], *fix["to"], *rows[i][3:])
     return rows
 
-def preserve_locations(body, baseline):
-    """Metadata-only rebuild: retain the published order and coordinates or fail."""
-    cells = defaultdict(list)
-    for i, row in enumerate(body):
-        cells[round(row[0]*1000), round(row[1]*1000)].append(i)
+def place_ids(body, baseline):
+    from check import last_id, matches
     db = sqlite3.connect(baseline.resolve().as_uri() + "?mode=ro", uri=True)
-    old = db.execute("SELECT id,lat,lon,kind,way,brand FROM place ORDER BY id").fetchall()
+    old = db.execute("SELECT kind,brand,way,lat,lon,id FROM place ORDER BY id").fetchall()
+    last = last_id(db)
     db.close()
-    result, used = [], set()
-    for ident, lat, lon, kind, way, brand in old:
-        matches = [i for x in (-1, 0, 1) for y in (-1, 0, 1)
-                   for i in cells[round(lat*1000)+x, round(lon*1000)+y]
-                   if body[i][2:4] == (kind, way) and body[i][6] == brand
-                   and meters((lat, lon), body[i][:2]) < 10]
-        if ident != len(result)+1 or len(matches) != 1 or matches[0] in used:
-            raise ValueError(f"Cannot uniquely match {baseline.name} row {ident}")
-        used.add(matches[0])
-        result.append((lat, lon, *body[matches[0]][2:]))
-    if len(result) != len(body): raise ValueError(f"Changed count for {baseline.name}")
-    return result
+    new = [(r[2], r[6], r[3], *r[:2]) for r in body]
+    ids = {j: old[i][5] for _, i, j in matches(old, new)}
+    for j in range(len(body)):
+        if j not in ids:
+            last += 1
+            ids[j] = last
+    return ids, last
 
 def write(name, rows, source, licence, version):
     name, rows = f"{REGION}-{name}", fixed(list(rows))
     path = f"{out}/{name}.wmplaces"
     body = [(round(r[1], 6), round(r[2], 6), KINDS[r[0]], WAYS[r[3]], *hours(r[4]), *r[5:]) for r in rows]
-    # Keep the original ID range intact when adding categories.
+    # Deterministic insertion order for new places.
     body.sort(key=lambda r: (r[6] > 3, r[:4], r[4] if r[4] is not None else -1, r[5:]))
-    if len(sys.argv) > 4 and name == f"{REGION}-stores":
-        body = preserve_locations(body, Path(sys.argv[4]) / f"{name}.wmplaces")
+    ids, last = place_ids(body, Path(sys.argv[4]) / f"{name}.wmplaces") if len(sys.argv) > 4 else (None, 0)
     if os.path.exists(path): os.remove(path)
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE about(source TEXT, licence TEXT, version TEXT)")
@@ -330,19 +327,27 @@ def write(name, rows, source, licence, version):
     extra = ", fuel INTEGER NOT NULL DEFAULT 0" if road_file else ""
     db.execute(f"CREATE TABLE place(id INTEGER PRIMARY KEY, kind INTEGER, lat REAL, lon REAL, way INTEGER, opens INTEGER, closes INTEGER, brand INTEGER{extra}, name TEXT NOT NULL DEFAULT '')")
     columns = "lat,lon,kind,way,opens,closes,brand" + (",fuel" if road_file else "") + ",name"
+    inserts = body
+    if ids is not None:
+        if last > max(ids.values(), default=0):
+            db.execute("CREATE TABLE id_history(last_id INTEGER NOT NULL)")
+            db.execute("INSERT INTO id_history VALUES(?)", (last,))
+        columns = "id," + columns
+        inserts = [(ids[i], *r) for i, r in enumerate(body)]
     params = ",".join("?" for _ in columns.split(","))
-    db.executemany(f"INSERT INTO place({columns}) VALUES({params})", body)
+    db.executemany(f"INSERT INTO place({columns}) VALUES({params})", inserts)
     db.execute("CREATE INDEX place_lat ON place(lat, lon)")
     db.commit(); db.execute("VACUUM"); db.close()
     data = open(path, "rb").read()
     json.dump({"schema": 1, "region": REGION, "version": version, "count": len(body), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}, open(f"{out}/{name}.json", "w"), indent=1)
     print(name, len(body), "筆", len(data) // 1024, "KB", "有營業時間", sum(r[4] is not None for r in body))
 
-version = date.fromisoformat(sys.argv[3]).isoformat() if len(sys.argv) > 3 else date.today().isoformat()
+explicit_version = sys.argv[3] if len(sys.argv) > 3 else ""
+version = date.fromisoformat(explicit_version).isoformat() if explicit_version else date.today().isoformat()
 if os.path.isfile(os.path.join(raw, "osm.json")):
     have_road = all(os.path.isfile(os.path.join(raw, f)) for f in ("service-areas.csv", "cpc.json"))
     cpc = json.load(open(f"{raw}/cpc.json", encoding="utf-8-sig")) if have_road else []
     shops, stations, seen = places(cpc)
     if have_road:
         write("road", road(cpc) + stations, "交通部高速公路局、台灣中油 (data.gov.tw 8161, 6065)、© OpenStreetMap contributors", "政府資料開放授權條款 第1版、ODbL 1.0", version)
-    write("stores", shops, "© OpenStreetMap contributors", "ODbL 1.0 https://opendatacommons.org/licenses/odbl/1-0/", version if len(sys.argv) > 3 else seen)
+    write("stores", shops, "© OpenStreetMap contributors", "ODbL 1.0 https://opendatacommons.org/licenses/odbl/1-0/", version if explicit_version else seen)

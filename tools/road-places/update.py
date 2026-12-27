@@ -68,7 +68,8 @@ def update(work, raw=None, published=PUBLIC):
             new.mkdir()
             prepare(raw, inputs)
             step = "建立資料庫"
-            subprocess.run([sys.executable, HERE / "build.py", inputs, new], check=True)
+            # Empty date keeps the source timestamp for stores and today for roads.
+            subprocess.run([sys.executable, HERE / "build.py", inputs, new, "", published], check=True)
             step = "檢查地點與版本"
             code, changed = check.check(published, new, report)
             if code == 0:

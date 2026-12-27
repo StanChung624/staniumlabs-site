@@ -149,10 +149,10 @@ class Offline(unittest.TestCase):
         self.stores()
         return self.baseline_files()
 
-    def baseline_files(self):
+    def baseline_files(self, *args):
         for file, data in zip(fetch.ROAD, (CSV, CPC)):
             (self.raw / file).write_bytes(data)
-        subprocess.run([sys.executable, update.HERE / "build.py", self.raw, self.pub],
+        subprocess.run([sys.executable, update.HERE / "build.py", self.raw, self.pub, *args],
                        stdout=subprocess.DEVNULL, check=True)
         return self.snapshot()
 
@@ -269,7 +269,7 @@ class Offline(unittest.TestCase):
 
     def test_outline(self):
         elements = self.objects([dict(amenity="fuel", brand="福懋"), dict(amenity="cafe", name="星巴克")])
-        for i, (idx, offset, name) in enumerate(((0, 23, "台塑甲站"), (0, 26, "台亞乙站"), (1, 5, "星巴克新竹"))):
+        for i, (idx, offset, name) in enumerate(((0, 23, "台塑甲站"), (0, 26, "台亞乙站"), (1, 5, "星巴克新竹門市"))):
             elements.append(dict(type="way", id=i, center=dict(lat=elements[idx]["lat"]+offset/110900, lon=121),
                                  tags=dict(amenity=elements[idx]["tags"]["amenity"], name=name)))
         self.save_objects(elements[::-1])
@@ -286,12 +286,85 @@ class Offline(unittest.TestCase):
         self.baseline_files()
         self.assertEqual(self.saved_names(), ["東區門市"] + [""]*6)
 
+    def test_complete_labels(self):
+        self.objects([dict(amenity="fast_food", name="福爾摩斯炸雞店"),
+                      dict(amenity="cafe", name="星巴克停車場"),
+                      dict(shop="convenience", name="非萊爾富門市"),
+                      dict(amenity="fast_food", name="麥當勞得來速入口"),
+                      dict(amenity="fast_food", name="摩斯漢堡(附中店)"),
+                      dict(amenity="cafe", brand="星巴克", name="星巴克充電站"),
+                      {"amenity":"fast_food", "brand:wikidata":"Q38076", "branch":"得來速出口"}])
+        self.baseline_files()
+        self.assertEqual(self.rows("stores"), [(4,12,"附中店"), (3,10,""), (4,11,"")])
+
+    def test_daily_prefix(self):
+        self.objects([dict(amenity="cafe", name="星巴克", opening_hours=p+" 07:00-22:00")
+                      for p in ("Mo-Su", "Mo-Su,PH", "Mo-SuPH", "Mo-Su,")])
+        self.baseline_files()
+        db = sqlite3.connect(self.pub / "tw-stores.wmplaces")
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT opens,closes FROM place ORDER BY lat").fetchall(),
+                         [(420,1320)]*2 + [(None,None)]*2)
+
+    def test_replacements(self):
+        before = self.baseline()
+        for lon in (121.001, 121.01):
+            self.stores("2025-02-01", lon=lon)
+            report = self.run_update(1)
+            self.assertIn("新增 20 筆，超過 5%", report)
+            self.assertIn("移除 20 筆，超過 5%", report)
+        self.assertEqual(before, self.snapshot())
+
+    def test_both_baselines(self):
+        self.stores()
+        self.baseline_files("2025-01-01")
+        self.stores("2025-02-01")
+        osm = json.loads((self.raw / "osm.json").read_text())
+        osm["elements"].append(dict(type="node", id=200, lat=22, lon=121,
+                                    tags={"shop":"convenience","brand:wikidata":"Q259340"}))
+        self.save_objects(osm["elements"], "2025-02-01")
+        stations = json.loads(CPC)
+        stations.append(dict(stations[0], 緯度=22))
+        (self.raw / "cpc.json").write_text(json.dumps(stations))
+        self.run_update(0)
+        for name, maximum in (("road",1015), ("stores",20)):
+            db = sqlite3.connect(self.pub / f"tw-{name}.wmplaces")
+            self.addCleanup(db.close)
+            self.assertEqual(db.execute("SELECT id FROM place ORDER BY lat LIMIT 2").fetchall(),
+                             [(maximum+1,), (1,)])
+
+    def test_exact_before_nearby(self):
+        def row(lat, way=0):
+            return (2,2,way,lat,121)
+        pairs = update.check.matches([row(23),row(23.0003)], [row(23.0003,1),row(23.0006)])
+        self.assertEqual(list(pairs), [(0,1,0)])
+
+    def test_retired_highest_id(self):
+        self.stores(count=21)
+        self.baseline_files()
+        self.stores("2025-02-01", count=20)
+        self.run_update(0)
+        self.stores("2025-03-01", count=21)
+        self.run_update(0)
+        db = sqlite3.connect(self.pub / "tw-stores.wmplaces")
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT id FROM place ORDER BY lat DESC LIMIT 1").fetchone(), (22,))
+
+    def test_new_kind_fields_and_identity(self):
+        row = (4,11,0,23,121,None,None,0,"",1)
+        self.assertTrue(update.check.valid_row(row))
+        for index, value in [(0,9),(2,99),(5,0),(6,1441)]:
+            self.assertFalse(update.check.valid_row(row[:index]+(value,)+row[index+1:]))
+        faults = []
+        update.check.compare([row], [row[:-1]+(2,)], faults)
+        self.assertTrue(faults)
+
     def test_new_then_vanished(self):
         self.baseline()
         self.stores("2025-02-01")
         elements = json.loads((self.raw / "osm.json").read_text())["elements"]
         elements += [dict(type="node", id=100+i, lat=22+i/100, lon=121,
-                          tags=dict(amenity="cafe", name="星巴克東區")) for i in range(12)]
+                          tags=dict(amenity="cafe", name="星巴克東區門市")) for i in range(12)]
         self.save_objects(elements, "2025-02-01")
         report = self.run_update(0)
         self.assertIn("新增種類 星巴克", report)
@@ -334,7 +407,7 @@ class Offline(unittest.TestCase):
 
     def test_only_stores_changed(self):
         before = self.baseline()
-        self.stores("2025-02-01", lon=121.001)
+        self.stores("2025-02-01", lon=121.0001)
         self.run_update(0)
         after = self.snapshot()
         self.assertEqual(set(after), {name + ext for name in ("tw-road", "tw-stores")
@@ -347,7 +420,7 @@ class Offline(unittest.TestCase):
         db = sqlite3.connect(self.pub / "tw-stores.wmplaces")
         self.addCleanup(db.close)
         self.assertEqual(db.execute("SELECT lat,lon FROM place ORDER BY lat").fetchall(),
-                         [(round(23+i/100, 6), 121.001) for i in range(20)])
+                         [(round(23+i/100, 6), 121.0001) for i in range(20)])
         self.assertEqual({f for f, data in after.items() if before[f] != data},
                          {"tw-stores.json", "tw-stores.wmplaces"})
 

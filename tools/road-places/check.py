@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from collections import Counter, defaultdict
 
-LIMIT = 0.05            # largest change of the number of places of one kind
+LIMIT = 0.05            # maximum additions or removals per established kind and brand
 SAME, MOVED = 40, 500   # meters
 BOX = {"tw": (21.5, 26.5, 118, 122.5)}
 NAMES = {(0, 0): "服務區", (1, 1): "中油", (2, 2): "7-ELEVEN", (2, 3): "全家",
@@ -16,6 +16,13 @@ NAMES = {(0, 0): "服務區", (1, 1): "中油", (2, 2): "7-ELEVEN", (2, 3): "全
          (4, 13): "肯德基", (4, 14): "漢堡王"}
 
 def meters(a, b): return math.hypot((a[0] - b[0]) * 110_900, (a[1] - b[1]) * 111_320 * math.cos(math.radians(a[0])))
+
+def last_id(db):
+    # A deletion-only release may have removed the largest assigned ID.
+    maximum = db.execute("SELECT coalesce(max(id),0) FROM place").fetchone()[0]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='id_history'").fetchone():
+        maximum = max(maximum, db.execute("SELECT last_id FROM id_history").fetchone()[0])
+    return maximum
 
 def load(folder, name, faults, *, candidate=False):
     path = Path(folder) / f"{name}.wmplaces"
@@ -27,7 +34,8 @@ def load(folder, name, faults, *, candidate=False):
     columns = {c[1]: c[2] for c in db.execute("PRAGMA table_info(place)")}
     fuel = "fuel" if "fuel" in columns else "0"
     label = "name" if "name" in columns else "NULL"
-    rows = db.execute(f"SELECT kind,brand,way,lat,lon,opens,closes,{fuel},{label} FROM place").fetchall()
+    rows = db.execute(f"SELECT kind,brand,way,lat,lon,opens,closes,{fuel},{label},id FROM place ORDER BY id").fetchall()
+    maximum = last_id(db)
     db.close()
     if candidate:
         if columns.get("name") != "TEXT": faults.append(f"{name} 缺少名稱欄位")
@@ -36,22 +44,44 @@ def load(folder, name, faults, *, candidate=False):
             faults.append(f"{name} 名稱格式錯誤")
     if len(body) != info["bytes"] or hashlib.sha256(body).hexdigest() != info["sha256"] or len(rows) != info["count"]: faults.append(f"{name} 與版本檔不符")
     if info.get("region") != name.split("-")[0]: faults.append(f"{name} 的國家代碼不符")
-    return info, rows
+    return info, rows, maximum
 
-def compare(old, new):
-    """Pairs each place with the nearest one of the same kind, brand and direction, closest pairs first."""
+def matches(old, new, radius=SAME):
+    """Rows start with kind, brand, way, lat, lon. Exact pairs win before nearby pairs."""
     cells = defaultdict(list)
-    for j, r in enumerate(new): cells[r[:3], round(r[3] * 200), round(r[4] * 200)].append(j)
+    for j, r in enumerate(new):
+        cells[r[:2], int(r[3]*100), int(r[4]*100)].append(j)
     pairs = sorted((d, i, j) for i, r in enumerate(old) for a in (-1, 0, 1) for b in (-1, 0, 1)
-                   for j in cells[r[:3], round(r[3] * 200) + a, round(r[4] * 200) + b] if (d := meters(r[3:5], new[j][3:5])) < MOVED)
-    left, right, moved, edited = set(range(len(old))), set(range(len(new))), [], []
+                   for j in cells.get((r[:2], int(r[3]*100)+a, int(r[4]*100)+b), ())
+                   if (d := meters(r[3:5], new[j][3:5])) <= radius)
+    used_old, used_new = set(), set()
     for d, i, j in pairs:
-        if i in left and j in right:
-            left.discard(i); right.discard(j)
-            if d >= SAME: moved.append((d, old[i], new[j]))
-            # Less than two meters is only rounding.
-            elif d >= 2 or old[i][5:] != new[j][5:]: edited.append(new[j])
+        if i not in used_old and j not in used_new:
+            used_old.add(i)
+            used_new.add(j)
+            yield d, i, j
+
+def compare(old, new, faults):
+    left, right, moved, edited = set(range(len(old))), set(range(len(new))), [], []
+    for d, i, j in matches(old, new, MOVED):
+        a, b = old[i], new[j]
+        if d > SAME:
+            # A possible move is useful for review, but it is a new identity.
+            moved.append((d, a, b))
+        else:
+            left.remove(i)
+            right.remove(j)
+            if a[9] != b[9]: faults.append(f"地點編號改變 {a[9]} → {b[9]}")
+            if d >= 2 or a[2] != b[2] or a[5:9] != b[5:9]: edited.append(b)
     return [new[j] for j in sorted(right)], [old[i] for i in sorted(left)], moved, edited
+
+def valid_row(row):
+    kind, brand, way, lat, lon, start, end, _, _, ident = row
+    return (all(type(v) is int for v in (kind, brand, way, ident))
+            and kind in range(5) and way in range(4) and ident > 0
+            and (start is None and end is None or
+                 type(start) is int and type(end) is int and
+                 0 <= start < 1440 and 0 <= end <= 1440 and start != end))
 
 def check(old_dir, new_dir, report=None):
     faults, lines, changed, missing, details = [], [], [], [], []
@@ -59,16 +89,22 @@ def check(old_dir, new_dir, report=None):
         if not any((Path(new_dir) / (name + ext)).exists() for ext in (".json", ".wmplaces")):
             missing.append(f"**{name} 這次沒有更新，因為無法讀取來源資料。**")
             continue
-        (old_info, old), (info, new) = load(old_dir, name, faults), load(new_dir, name, faults, candidate=True)
+        (old_info, old, maximum), (info, new, new_maximum) = load(old_dir, name, faults), load(new_dir, name, faults, candidate=True)
         if info["version"] > date.today().isoformat():
             faults.append(f"{name} 版本日期晚於今天")
-        added, removed, moved, edited = compare(old, new)
+        if any(not valid_row(r) for r in new) or len({r[9] for r in new}) != len(new):
+            faults.append(f"{name} 種類、方向、營業時間或編號錯誤")
+            continue
+        added, removed, moved, edited = compare(old, new, faults)
+        if new_maximum < maximum: faults.append(f"{name} 遺失已分配的最大編號")
+        if any(r[9] <= maximum for r in added):
+            faults.append(f"{name} 新地點重用舊編號")
         if added or removed or moved or edited:
             changed.append(name)
             if info["version"] <= old_info["version"]:
                 faults.append(f"{name} 地點有變動，但版本沒有提高")
         version = info["version"] if name in changed else "地點未變，保留原版"
-        lines += [f"## {name} {old_info['version']} → {version}", "", "| 種類 | 原本 | 現在 | 新增 | 移除 | 搬動 | 其他修改 |", "| --- | --- | --- | --- | --- | --- | --- |"]
+        lines += [f"## {name} {old_info['version']} → {version}", "", "| 種類 | 原本 | 現在 | 新增 | 移除 | 疑似搬動（已計入增減） | 其他修改 |", "| --- | --- | --- | --- | --- | --- | --- |"]
         names = []
         was, now = Counter(r[:2] for r in old), Counter(r[:2] for r in new)
         for key in sorted(set(was) | set(now)):
@@ -86,7 +122,9 @@ def check(old_dir, new_dir, report=None):
                     label = r[8] if isinstance(r[8], str) and r[8].isprintable() and "`" not in r[8] else ""
                     details.append(f"- {r[3]:.6f}, {r[4]:.6f} `{label or '無名稱'}`")
                 details.append("")
-            if was[key] and abs(now[key] - was[key]) > LIMIT * was[key]: faults.append(f"{NAMES.get(key, key)} 從 {was[key]} 變成 {now[key]}，超過 {LIMIT:.0%}")
+            for action, rows in (("新增", added), ("移除", removed)):
+                if was[key] and count(rows) > LIMIT * was[key]:
+                    faults.append(f"{NAMES.get(key, key)} 從 {was[key]} 變成 {now[key]}，{action} {count(rows)} 筆，超過 {LIMIT:.0%}")
         lines += ["", "有店名：" + "、".join(names), ""]
         for title, rows in (("新增", added), ("移除", removed)):
             if rows: details += [f"<details><summary>{name} {title} {len(rows)}</summary>", ""] + [f"- {NAMES.get(r[:2])} [{r[3]:.5f}, {r[4]:.5f}](https://www.openstreetmap.org/?mlat={r[3]}&mlon={r[4]}#map=18/{r[3]}/{r[4]})" for r in rows[:40]] + ["", "</details>", ""]
