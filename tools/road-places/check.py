@@ -9,7 +9,11 @@ from collections import Counter, defaultdict
 LIMIT = 0.05            # largest change of the number of places of one kind
 SAME, MOVED = 40, 500   # meters
 BOX = {"tw": (21.5, 26.5, 118, 122.5)}
-NAMES = {(0, 0): "服務區", (1, 1): "中油", (2, 2): "7-ELEVEN", (2, 3): "全家"}
+NAMES = {(0, 0): "服務區", (1, 1): "中油", (2, 2): "7-ELEVEN", (2, 3): "全家",
+         (1, 4): "台塑", (1, 5): "全國加油站", (1, 6): "福懋", (1, 7): "台亞",
+         (1, 8): "速邁樂", (1, 15): "其他連鎖加油站", (2, 9): "萊爾富",
+         (3, 10): "星巴克", (4, 11): "麥當勞", (4, 12): "摩斯漢堡",
+         (4, 13): "肯德基", (4, 14): "漢堡王"}
 
 def meters(a, b): return math.hypot((a[0] - b[0]) * 110_900, (a[1] - b[1]) * 111_320 * math.cos(math.radians(a[0])))
 
@@ -28,7 +32,7 @@ def load(folder, name, faults, *, candidate=False):
     if candidate:
         if columns.get("name") != "TEXT": faults.append(f"{name} 缺少名稱欄位")
         if any(not isinstance(r[8], str) or r[8] != r[8].strip() or (r[8] and not r[8].isprintable())
-               or (r[0] == 2 and len(r[8]) > 24) for r in rows):
+               or (r[1] not in (0, 1) and len(r[8]) > 24) for r in rows):
             faults.append(f"{name} 名稱格式錯誤")
     if len(body) != info["bytes"] or hashlib.sha256(body).hexdigest() != info["sha256"] or len(rows) != info["count"]: faults.append(f"{name} 與版本檔不符")
     if info.get("region") != name.split("-")[0]: faults.append(f"{name} 的國家代碼不符")
@@ -70,12 +74,19 @@ def check(old_dir, new_dir, report=None):
         for key in sorted(set(was) | set(now)):
             count = lambda rows: sum(r[:2] == key for r in rows)
             lines.append(f"| {NAMES.get(key, key)} | {was[key]} | {now[key]} | {count(added)} | {count(removed)} | {sum(m[1][:2] == key for m in moved)} | {count(edited)} |")
-            if key not in NAMES: faults.append(f"不認得的種類 {key}")
+            if key not in NAMES or (key[0] in (0, 1)) != (name == "tw-road"): faults.append(f"不認得的種類 {key}")
             # A source that suddenly loses its names must not wipe them from the App.
             named = [sum(r[:2] == key and bool(r[8]) for r in rows) for rows in (old, new)]
             names.append(f"{NAMES.get(key, key)} {named[0]} → {named[1]}")
             if named[1] < named[0] * (1 - LIMIT): faults.append(f"{NAMES.get(key, key)} 的店名從 {named[0]} 個減為 {named[1]} 個，超過 {LIMIT:.0%}")
-            if abs(now[key] - was[key]) > LIMIT * max(1, was[key]): faults.append(f"{NAMES.get(key, key)} 從 {was[key]} 變成 {now[key]}，超過 {LIMIT:.0%}")
+            if not was[key] and key in NAMES:
+                sample = [r for r in new if r[:2] == key]
+                details += [f"### 新增種類 {NAMES[key]}（{key[0]}, {key[1]}）共 {now[key]} 筆，有名稱 {named[1]} 筆", ""]
+                for r in sample[:10]:
+                    label = r[8] if isinstance(r[8], str) and r[8].isprintable() and "`" not in r[8] else ""
+                    details.append(f"- {r[3]:.6f}, {r[4]:.6f} `{label or '無名稱'}`")
+                details.append("")
+            if was[key] and abs(now[key] - was[key]) > LIMIT * was[key]: faults.append(f"{NAMES.get(key, key)} 從 {was[key]} 變成 {now[key]}，超過 {LIMIT:.0%}")
         lines += ["", "有店名：" + "、".join(names), ""]
         for title, rows in (("新增", added), ("移除", removed)):
             if rows: details += [f"<details><summary>{name} {title} {len(rows)}</summary>", ""] + [f"- {NAMES.get(r[:2])} [{r[3]:.5f}, {r[4]:.5f}](https://www.openstreetmap.org/?mlat={r[3]}&mlon={r[4]}#map=18/{r[3]}/{r[4]})" for r in rows[:40]] + ["", "</details>", ""]

@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.request import AbstractHTTPHandler
 
+import extract
 import fetch
 import update
 
@@ -138,7 +139,7 @@ class Offline(unittest.TestCase):
     def stores(self, version="2025-01-01", count=20, lon=121):
         data = dict(osm3s=dict(timestamp_osm_base=version),
                     elements=[dict(type="node", id=i, lat=23+i/100, lon=lon,
-                                   tags={"brand:wikidata": "Q259340"}) for i in range(count)])
+                                   tags={"shop": "convenience", "brand:wikidata": "Q259340"}) for i in range(count)])
         (self.raw / "osm.json").write_text(json.dumps(data))
 
     def snapshot(self):
@@ -160,6 +161,164 @@ class Offline(unittest.TestCase):
         with redirect_stdout(io.StringIO()), patch.object(subprocess, "run", quiet):
             self.assertEqual(update.update(self.root, self.raw, self.pub), code)
         return (self.root / "report.md").read_text()
+
+    def objects(self, tags, version="2025-01-01"):
+        elements = [dict(type="node", id=i, lat=22+i/1000, lon=121, tags=t)
+                    for i, t in enumerate(tags)]
+        self.save_objects(elements, version)
+        return elements
+
+    def save_objects(self, elements, version="2025-01-01"):
+        data = dict(osm3s=dict(timestamp_osm_base=version), elements=elements)
+        (self.raw / "osm.json").write_text(json.dumps(data))
+
+    def rows(self, group):
+        db = sqlite3.connect(self.pub / f"tw-{group}.wmplaces")
+        self.addCleanup(db.close)
+        return db.execute("SELECT kind,brand,name FROM place WHERE brand>1 ORDER BY lat").fetchall()
+
+    def test_categories(self):
+        for value in ("fuel", "cafe", "fast_food", "restaurant", "convenience"):
+            key = "shop" if value == "convenience" else "amenity"
+            self.assertTrue(extract.HINT.search(value.encode()))
+            self.assertTrue(extract.wanted({key: value}))
+        self.assertFalse(extract.wanted(dict(amenity="charging_station")))
+        bad = self.root / "bad.pbf"
+        bad.write_bytes(b"html")
+        with self.assertRaisesRegex(ValueError, "PBF header"):
+            extract.main(bad, self.raw / "osm.json")
+        bad.write_bytes(b"\x22\x01x")
+        with self.assertRaisesRegex(ValueError, "compression"):
+            extract.load(bad, 0, 3)
+        with patch.object(extract, "load", return_value=b"\x12\x02\x0a\x00"):
+            with self.assertRaisesRegex(ValueError, "plain nodes"):
+                extract.scan((bad, 0, 3, "shops", None))
+
+    def test_shop_brands(self):
+        self.objects([
+            {"shop":"convenience", "brand:wikidata":"Q11326216", "branch":"萊爾富大安"},
+            {"amenity":"cafe", "brand:wikidata":"Q37158", "name":"Starbucks 信義門市"},
+            {"amenity":"restaurant", "brand:wikidata":"Q38076", "name":"麥當勞台北餐廳"},
+            {"amenity":"fast_food", "brand:wikidata":"Q1204169", "branch":"摩斯漢堡中壢店"},
+            {"amenity":"fast_food", "brand:wikidata":"Q524757"},
+            {"amenity":"fast_food", "brand:wikidata":"Q177054"},
+            dict(shop="convenience", operator="hi-life"),
+            dict(amenity="cafe", name="星巴克"),
+            dict(amenity="fast_food", name="McDonald's"),
+            dict(amenity="fast_food", operator="mos burger"),
+            dict(amenity="restaurant", brand="KFC"),
+            dict(amenity="fast_food", brand="Burger King", name="肯德基"),
+            dict(amenity="restaurant", name="摩斯小館"),
+            dict(amenity="bar", name="星巴克"),
+            {"amenity":"cafe", "name":"星巴克", "brand:wikidata":"Q999"},
+            {"shop":"convenience", "name":"萊爾富", "brand:wikidata":"Q37158"},
+            {"amenity":"fast_food", "name":"肯德基", "brand:wikidata":"Q999"},
+        ])
+        self.baseline_files()
+        self.assertEqual(self.rows("stores"), [
+            (2,9,"大安店"), (3,10,"信義門市"), (4,11,"台北餐廳"), (4,12,"中壢店"),
+            (4,13,""), (4,14,""), (2,9,""), (3,10,""), (4,11,""), (4,12,""),
+            (4,13,""), (4,14,"")])
+        self.assertFalse(self.rows("road"))
+
+    def test_fuel_brands(self):
+        self.objects([dict(amenity="fuel", name=n) for n in (
+            "Formosa 中壢加油站", "全國加油站", "福懋", "台亞石油", "統一精工",
+            "Shan-Long 大安站", "台灣糖業", "北基", "千越", "Costco", "Smile", "7-Eleven",
+            "台塑全國", "無名", "")] + [
+            {"amenity":"fuel", "brand:wikidata":"Q259340", "branch":"甲門市"},
+            {"amenity":"fuel", "brand:wikidata":"Q1437742", "operator":"台亞"},
+            {"amenity":"fuel", "brand:wikidata":"Q20410455"},
+            {"amenity":"fuel", "brand:wikidata":"Q130214215"},
+            {"amenity":"fuel", "brand:wikidata":"Q715583"},
+            {"amenity":"fuel", "brand:wikidata":"Q999", "name":"台塑"},
+        ])
+        self.baseline_files()
+        self.assertEqual(self.rows("road"), [(1,b,n) for b,n in [
+            (4,"中壢站"), (5,""), (6,""), (7,""), (8,""), (15,"山隆大安站"),
+            (15,"台糖"), (15,"北基"), (15,"千越"), (15,"好市多"), (8,""), (8,""),
+            (5,""), (8,""), (7,""), (5,""), (15,"山隆"), (15,"好市多")]])
+        self.assertFalse(self.rows("stores"))
+
+    def test_fuel_exclusions(self):
+        self.objects([dict(t, amenity="fuel", brand="台塑") for t in [
+            {"fuel:lpg":"yes"}, {"fuel:lpg":"yes","fuel:diesel":"no"},
+            dict(boat="yes"), dict(aircraft="yes"), dict(military="yes"),
+            dict(depot="bus"), dict(access="no"), dict(access="private"),
+            dict(operator="台灣中油"), {"brand:wikidata":"Q698024"}, dict(name="CPC"),
+            {"fuel:lpg":"yes","fuel:octane_95":"yes"}]])
+        self.baseline_files()
+        self.assertEqual(self.rows("road"), [(1,4,"")])
+
+    def test_full_cpc_distance(self):
+        elements = self.objects([dict(amenity="fuel", name="福懋"+n) for n in "甲乙丙丁戊己"])
+        for i, e in enumerate(elements): e["lat"] = 22+i/100
+        self.save_objects(elements)
+        self.baseline_files()
+        stations = json.loads(CPC)
+        for i, offset in enumerate((74, 76, 30, 10, 0, 5)):
+            stations[i].update(緯度=elements[i]["lat"]+offset/110900, 經度=121)
+        stations[2]["營業中"] = 0
+        stations[3]["站名"] = "整修"
+        stations[4]["類別"] = "漁船站"
+        stations[5]["站名"] = "籌備"
+        (self.raw / "cpc.json").write_text(json.dumps(stations))
+        subprocess.run([sys.executable, update.HERE / "build.py", self.raw, self.pub],
+                       stdout=subprocess.DEVNULL, check=True)
+        self.assertEqual(self.rows("road"), [(1,6,"乙站"), (1,6,"戊站")])
+
+    def test_outline(self):
+        elements = self.objects([dict(amenity="fuel", brand="福懋"), dict(amenity="cafe", name="星巴克")])
+        for i, (idx, offset, name) in enumerate(((0, 23, "台塑甲站"), (0, 26, "台亞乙站"), (1, 5, "星巴克新竹"))):
+            elements.append(dict(type="way", id=i, center=dict(lat=elements[idx]["lat"]+offset/110900, lon=121),
+                                 tags=dict(amenity=elements[idx]["tags"]["amenity"], name=name)))
+        self.save_objects(elements[::-1])
+        self.baseline_files()
+        self.assertEqual(self.rows("road"), [(1,6,""), (1,7,"乙站")])
+        self.assertEqual(self.rows("stores"), [(3,10,"新竹門市")])
+
+    def test_status_and_unsafe_names(self):
+        tags = [dict(name="星巴克"+s) for s in ("停業", "籌備", "整修", "歇業", "closed", "demolished")]
+        tags += [dict(closed="yes"), dict(demolished="yes"), dict(opening_hours="off")]
+        tags += [{"disused:shop":"yes", "branch":"星巴克東區"}]
+        tags += [dict(branch=s) for s in ("公告徵才", "台北市中山區中山路一號", "王先生", "店長李明", "0912345678", "<script>")]
+        self.objects([dict(t, amenity="cafe", brand="星巴克") for t in tags])
+        self.baseline_files()
+        self.assertEqual(self.saved_names(), ["東區門市"] + [""]*6)
+
+    def test_new_then_vanished(self):
+        self.baseline()
+        self.stores("2025-02-01")
+        elements = json.loads((self.raw / "osm.json").read_text())["elements"]
+        elements += [dict(type="node", id=100+i, lat=22+i/100, lon=121,
+                          tags=dict(amenity="cafe", name="星巴克東區")) for i in range(12)]
+        self.save_objects(elements, "2025-02-01")
+        report = self.run_update(0)
+        self.assertIn("新增種類 星巴克", report)
+        self.assertEqual(report.count("東區門市"), 10)
+        elements[-1]["tags"]["name"] = "星巴克"
+        self.save_objects(elements, "2025-03-01")
+        self.assertIn("店名從 12 個減為 11 個", self.run_update(1))
+        self.stores("2025-03-01")
+        self.assertIn("星巴克 從 12 變成 0", self.run_update(1))
+
+    def test_unknown_pair(self):
+        self.baseline()
+        self.stores("2025-02-01")
+        elements = json.loads((self.raw / "osm.json").read_text())["elements"]
+        elements.append(dict(type="node", id=55, lat=22, lon=121,
+                             tags=dict(amenity="cafe", brand="Starbucks")))
+        self.save_objects(elements, "2025-02-01")
+        with patch.dict(update.check.NAMES):
+            del update.check.NAMES[3, 10]
+            self.assertIn("不認得的種類 (3, 10)", self.run_update(1))
+
+    def test_both_tags(self):
+        self.objects([{"shop": "convenience", "amenity": "fuel", "brand:wikidata": "Q259340",
+                       "branch": "紅瓦厝門市"}])
+        self.baseline_files()
+        self.assertEqual(self.rows("road"), [(1, 8, "")])
+        self.assertEqual(self.rows("stores"), [(2, 2, "紅瓦厝門市")])
 
     def test_count_refused(self):
         before = self.baseline()
@@ -206,7 +365,7 @@ class Offline(unittest.TestCase):
         for checksum in (b"0"*32, MD5):
             (self.raw / (fetch.PBF + ".md5")).write_bytes(checksum)
             with patch.object(subprocess, "run", extract):
-                self.assertIn("tw-stores 這次沒有更新", self.run_update(3))
+                self.assertIn("tw-stores 這次沒有更新", self.run_update(1))
             self.assertEqual(before, self.snapshot())
 
     def test_future_version(self):
@@ -216,6 +375,7 @@ class Offline(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
 
     def test_names_and_hours(self):
+        self.stores()
         stations = json.loads(CPC)
         for station, hours in zip(stations, ("08:99-18:00", "08:00-18:60", "08:00-24:01", "08:00-24:00")):
             station["營業時間"] = hours
@@ -309,7 +469,9 @@ class Offline(unittest.TestCase):
     def test_partial(self):
         self.baseline()
         (self.raw / "osm.json").unlink()
-        self.assertIn("tw-stores 這次沒有更新", self.run_update(3))
+        report = self.run_update(1)
+        self.assertIn("tw-stores 這次沒有更新", report)
+        self.assertIn("tw-road 這次沒有更新", report)
         (self.raw / "cpc.json").unlink()
         self.stores("2025-02-01", count=21)
         self.assertIn("tw-road 這次沒有更新", self.run_update(0))

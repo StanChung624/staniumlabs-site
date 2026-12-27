@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Reads the 7-ELEVEN and FamilyMart shops out of an OpenStreetMap extract (.osm.pbf). Standard library only, no network.
+"""Reads roadside places out of an OpenStreetMap extract (.osm.pbf). Standard library only, no network.
 Usage: extract.py TAIWAN.osm.pbf OUT.json   (OUT has the layout that build.py reads as osm.json)"""
 import json, os, re, struct, sys, zlib
 from datetime import datetime, timezone
 from multiprocessing import Pool
 
-HINT = re.compile("Q259340|Q10891564|全家|familymart".encode(), re.I)
+AMENITIES = ("fuel", "cafe", "fast_food", "restaurant")
+# Each category value is a separate entry in the block string table.
+HINT = re.compile("|".join(("convenience", *AMENITIES)).encode())
 
 def varint(b, i):
     n = shift = 0
     while True:
+        if i >= len(b) or shift >= 70: raise ValueError("invalid PBF varint")
         c = b[i]; i += 1
         n |= (c & 127) << shift
         if c < 128: return n, i
@@ -21,7 +24,9 @@ def fields(b):
         key, i = varint(b, i)
         if key & 7 == 0: value, i = varint(b, i)
         elif key & 7 == 2:
-            size, i = varint(b, i); value = b[i:i + size]; i += size
+            size, i = varint(b, i)
+            if size > len(b) - i: raise ValueError("truncated PBF field")
+            value = b[i:i + size]; i += size
         else: raise ValueError("unexpected wire type")
         yield key >> 3, value
 
@@ -42,19 +47,26 @@ def blobs(path):
     """Kind, offset and size of every blob."""
     with open(path, "rb") as f:
         while head := f.read(4):
-            h = dict(fields(f.read(struct.unpack(">I", head)[0])))
+            if len(head) != 4: raise ValueError("truncated PBF header")
+            length = struct.unpack(">I", head)[0]
+            if not 0 < length <= 65536: raise ValueError("invalid PBF header length")
+            h = dict(fields(f.read(length)))
+            if 1 not in h or not 0 < h.get(3, 0) <= 32 * 1024 * 1024:
+                raise ValueError("invalid PBF blob header")
+            if f.tell() + h[3] > os.fstat(f.fileno()).st_size:
+                raise ValueError("truncated PBF blob")
             yield h[1].decode(), f.tell(), h[3]
             f.seek(h[3], 1)
 
 def load(path, at, size):
     with open(path, "rb") as f:
         f.seek(at); b = dict(fields(f.read(size)))
-    return b[1] if 1 in b else zlib.decompress(b[3])
+    if 1 in b: return b[1]
+    if 3 not in b: raise ValueError("unsupported PBF compression (expected raw or zlib)")
+    return zlib.decompress(b[3])
 
 def wanted(t):
-    if t.get("shop") != "convenience": return False
-    brand = t.get("brand", "")
-    return t.get("brand:wikidata") in ("Q259340", "Q10891564") or "全家" in brand or "familymart" in brand.lower()
+    return t.get("shop") == "convenience" or t.get("amenity") in AMENITIES
 
 def scan(job):
     """mode 'shops': matching objects and the node id range of the block. 'ways': node lists. 'nodes': coordinates."""
@@ -108,8 +120,14 @@ def scan(job):
 
 def main(path, target):
     parts = list(blobs(path))
-    header = dict(fields(load(path, *parts[0][1:])))
-    assert parts[0][0] == "OSMHeader" and 32 in header, "no date in the extract"
+    if len(parts) < 2 or parts[0][0] != "OSMHeader" or any(k != "OSMData" for k, _, _ in parts[1:]):
+        raise ValueError("expected OSMHeader followed by OSMData")
+    header = {}
+    for key, value in fields(load(path, *parts[0][1:])):
+        if key == 4 and value not in (b"OsmSchema-V0.6", b"DenseNodes"):
+            raise ValueError(f"unsupported required PBF feature {value!r}")
+        header[key] = value
+    if 32 not in header: raise ValueError("no date in the extract")
     stamp = datetime.fromtimestamp(header[32], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with Pool() as pool:
         run = lambda blocks, mode, ids: list(pool.imap_unordered(scan, [(path, a, s, mode, ids) for a, s in blocks], chunksize=8))
