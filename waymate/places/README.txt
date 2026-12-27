@@ -2,6 +2,7 @@ WayMate 台灣地點資料
 
 tw-road.wmplaces 是國道服務區與中油加油站的 SQLite 資料庫。
 tw-stores.wmplaces 是 7-ELEVEN 與全家便利商店的 SQLite 資料庫。
+name 欄是站名或店名，來源沒有店名時留空。
 同名的 JSON 檔記錄版本、筆數、位元組數與 SHA-256，供 App 檢查更新。
 兩份資料庫均依下列適用的授權條款提供。所有檔案均不含個人資料。
 
@@ -21,6 +22,7 @@ WayMate place data for Taiwan
 
 tw-road.wmplaces contains freeway service areas and CPC fuel stations.
 tw-stores.wmplaces contains 7-ELEVEN and FamilyMart convenience stores.
+The name column holds the station or branch name and is empty when unknown.
 Both are SQLite databases. Each matching JSON manifest gives the version,
 record count, byte size and SHA-256 for app updates. Both databases are
 offered under the applicable licences below. The files contain no personal data.

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Builds the two place databases inside the App from public files. Never uses the network.
-Usage: build.py RAW OUT   (RAW holds service-areas.csv, cpc.json and osm.json from extract.py)
+Usage: build.py RAW OUT [YYYY-MM-DD [BASELINE]]   (RAW holds service-areas.csv, cpc.json and osm.json from extract.py)
 The files start with the country code. fixes-tw.json corrects single places by hand: {"kind","at":[lat,lon]} with "hide":true or "to":[lat,lon].
-The databases hold no shop names. The brand is a number (1 CPC, 2 7-ELEVEN, 3 FamilyMart), kept for later artwork."""
+The brand is a number (1 CPC, 2 7-ELEVEN, 3 FamilyMart), kept for later artwork."""
+from pathlib import Path
 import csv, hashlib, json, math, os, re, sqlite3, sys
 from collections import defaultdict
 from datetime import date
@@ -22,10 +23,11 @@ def log_name(name):
 
 def hours(text):
     """Minutes after midnight, only for one plain daily range. Anything else counts as unknown."""
+    if text.strip() == "24/7": return 0, 1440
     m = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})", text.replace(" ", ""))
     if not m or int(m[2]) >= 60 or int(m[4]) >= 60: return None, None
     a, b = int(m[1]) * 60 + int(m[2]), int(m[3]) * 60 + int(m[4])
-    return (a, b) if a < 1440 and b <= 1440 and a != b and (a, b) != (0, 1440) else (None, None)
+    return (a, b) if a < 1440 and b <= 1440 and a != b else (None, None)
 
 def adjacent(a, b):
     # Compare the road and section without the village prefix.
@@ -71,9 +73,28 @@ def road():
                     break
             source = source or confirmed.get((name, way))
             print("服務區", log_name(name), way, log_name(source or "未確認"))
-        result.append((*r[1:7], int(bool(source))))
-    print("有加油站", sum(r[-1] for r in result), "/", sum(r[0] == "rest" for r in result))
+        result.append((*r[1:7], int(bool(source)), name))
+    print("有加油站", sum(r[6] for r in result), "/", sum(r[0] == "rest" for r in result))
     return result
+
+BRANDS = re.compile(r"7\s*[-－]?\s*(?:eleven|11)|統一超商|全家(?:便利商店|超商)?|family\s*mart|便利商店", re.I)
+
+def store_name(tags, brand):
+    for key in ("branch", "name", "name:zh"):
+        text = log_name(tags.get(key, "")).strip()
+        # Strip catalogue numbers, but keep digits that belong to a branch.
+        text = re.sub(r"^\d{6}\s+|[-－]\d{6}$", "", text)
+        text = re.sub(r"[（(][^()（）]*主題商店[）)]", "", text)
+        text = re.sub(r"[][()（）【】－–—-]", "", BRANDS.sub("", text)).strip()
+        text = re.sub(r"(門市|店)(?:\1)+$", r"\1", text)
+        if not re.search(r"[㐀-鿿]", text) or text in ("門市", "店", "超商", "商店"): continue
+        if re.search(r"公司|企業社|股份|\d{5}|\d號|[路街巷弄段]\d|[縣市].+[區鄉鎮].+[路街]", text): continue
+        # Ambiguous source labels: an unrelated business, co-brand or street.
+        if text in ("全球傳動", "滇味廚房", "X天和鮮物", "三峽大學路"): continue
+        if not text.endswith(("門市", "店", "站", "服務區", "休息區", "交流道")):
+            text += "門市" if brand == 2 else "店"
+        if len(text) <= 24: return text
+    return ""
 
 def stores():
     rows, cells = [], defaultdict(list)
@@ -85,9 +106,14 @@ def stores():
         key = round(at["lat"] * 1000), round(at["lon"] * 1000)
         near = [r for i in (-1, 0, 1) for j in (-1, 0, 1) for r in cells[key[0] + i, key[1] + j]]
         # One shop drawn twice: a point and a building outline.
-        if any(b == brand and meters((la, lo), (at["lat"], at["lon"])) < 25 for b, la, lo in near): continue
-        cells[key].append((brand, at["lat"], at["lon"]))
-        rows.append(("store", at["lat"], at["lon"], "", t.get("opening_hours", ""), brand))
+        name = store_name(t, brand)
+        duplicate = next((i for i in near if rows[i][5] == brand and meters(rows[i][1:3], (at["lat"], at["lon"])) < 25), None)
+        if duplicate is not None:
+            if not rows[duplicate][-1] and name:
+                rows[duplicate] = (*rows[duplicate][:-1], name)
+            continue
+        cells[key].append(len(rows))
+        rows.append(("store", at["lat"], at["lon"], "", t.get("opening_hours", ""), brand, name))
     return rows, data["osm3s"]["timestamp_osm_base"][:10]
 
 def fixed(rows):
@@ -101,28 +127,52 @@ def fixed(rows):
             else: rows[i] = (rows[i][0], *fix["to"], *rows[i][3:])
     return rows
 
+def preserve_locations(body, baseline):
+    """Metadata-only rebuild: retain the published order and coordinates or fail."""
+    cells = defaultdict(list)
+    for i, row in enumerate(body):
+        cells[round(row[0]*1000), round(row[1]*1000)].append(i)
+    db = sqlite3.connect(baseline.resolve().as_uri() + "?mode=ro", uri=True)
+    old = db.execute("SELECT id,lat,lon,kind,way,brand FROM place ORDER BY id").fetchall()
+    db.close()
+    result, used = [], set()
+    for ident, lat, lon, kind, way, brand in old:
+        matches = [i for x in (-1, 0, 1) for y in (-1, 0, 1)
+                   for i in cells[round(lat*1000)+x, round(lon*1000)+y]
+                   if body[i][2:4] == (kind, way) and body[i][6] == brand
+                   and meters((lat, lon), body[i][:2]) < 10]
+        if ident != len(result)+1 or len(matches) != 1 or matches[0] in used:
+            raise ValueError(f"Cannot uniquely match {baseline.name} row {ident}")
+        used.add(matches[0])
+        result.append((lat, lon, *body[matches[0]][2:]))
+    if len(result) != len(body): raise ValueError(f"Changed count for {baseline.name}")
+    return result
+
 def write(name, rows, source, licence, version):
     name, rows = f"{REGION}-{name}", fixed(list(rows))
     path = f"{out}/{name}.wmplaces"
+    body = sorted((round(r[1], 6), round(r[2], 6), KINDS[r[0]], WAYS[r[3]], *hours(r[4]), *r[5:]) for r in rows)
+    if len(sys.argv) > 4 and name == f"{REGION}-stores":
+        body = preserve_locations(body, Path(sys.argv[4]) / f"{name}.wmplaces")
     if os.path.exists(path): os.remove(path)
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE about(source TEXT, licence TEXT, version TEXT)")
     db.execute("INSERT INTO about VALUES(?,?,?)", (source, licence, version))
     road_file = name == f"{REGION}-road"
     extra = ", fuel INTEGER NOT NULL DEFAULT 0" if road_file else ""
-    db.execute(f"CREATE TABLE place(id INTEGER PRIMARY KEY, kind INTEGER, lat REAL, lon REAL, way INTEGER, opens INTEGER, closes INTEGER, brand INTEGER{extra})")
-    body = sorted((round(r[1], 6), round(r[2], 6), KINDS[r[0]], WAYS[r[3]], *hours(r[4]), *r[5:]) for r in rows)
-    columns = "lat,lon,kind,way,opens,closes,brand" + (",fuel" if road_file else "")
+    db.execute(f"CREATE TABLE place(id INTEGER PRIMARY KEY, kind INTEGER, lat REAL, lon REAL, way INTEGER, opens INTEGER, closes INTEGER, brand INTEGER{extra}, name TEXT NOT NULL DEFAULT '')")
+    columns = "lat,lon,kind,way,opens,closes,brand" + (",fuel" if road_file else "") + ",name"
     params = ",".join("?" for _ in columns.split(","))
     db.executemany(f"INSERT INTO place({columns}) VALUES({params})", body)
     db.execute("CREATE INDEX place_lat ON place(lat, lon)")
     db.commit(); db.execute("VACUUM"); db.close()
     data = open(path, "rb").read()
     json.dump({"schema": 1, "region": REGION, "version": version, "count": len(body), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}, open(f"{out}/{name}.json", "w"), indent=1)
-    print(name, len(body), "筆", len(data) // 1024, "KB", "有營業時間限制", sum(r[4] is not None for r in body))
+    print(name, len(body), "筆", len(data) // 1024, "KB", "有營業時間", sum(r[4] is not None for r in body))
 
+version = date.fromisoformat(sys.argv[3]).isoformat() if len(sys.argv) > 3 else date.today().isoformat()
 if all(os.path.isfile(os.path.join(raw, f)) for f in ("service-areas.csv", "cpc.json")):
-    write("road", road(), "交通部高速公路局、台灣中油 (data.gov.tw 8161, 6065)、© OpenStreetMap contributors", "政府資料開放授權條款 第1版、ODbL 1.0", date.today().isoformat())
+    write("road", road(), "交通部高速公路局、台灣中油 (data.gov.tw 8161, 6065)、© OpenStreetMap contributors", "政府資料開放授權條款 第1版、ODbL 1.0", version)
 if os.path.isfile(os.path.join(raw, "osm.json")):
     shops, seen = stores()
-    write("stores", shops, "© OpenStreetMap contributors", "ODbL 1.0 https://opendatacommons.org/licenses/odbl/1-0/", seen)
+    write("stores", shops, "© OpenStreetMap contributors", "ODbL 1.0 https://opendatacommons.org/licenses/odbl/1-0/", version if len(sys.argv) > 3 else seen)

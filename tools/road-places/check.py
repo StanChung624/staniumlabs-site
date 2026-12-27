@@ -13,15 +13,23 @@ NAMES = {(0, 0): "服務區", (1, 1): "中油", (2, 2): "7-ELEVEN", (2, 3): "全
 
 def meters(a, b): return math.hypot((a[0] - b[0]) * 110_900, (a[1] - b[1]) * 111_320 * math.cos(math.radians(a[0])))
 
-def load(folder, name, faults):
+def load(folder, name, faults, *, candidate=False):
     path = Path(folder) / f"{name}.wmplaces"
     info = json.loads(path.with_suffix(".json").read_text())
     if date.fromisoformat(info["version"]).isoformat() != info["version"]:
         faults.append(f"{name} 版本日期格式錯誤")
     body = path.read_bytes()
     db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
-    fuel = "fuel" if any(c[1] == "fuel" for c in db.execute("PRAGMA table_info(place)")) else "0"
-    rows = db.execute(f"SELECT kind,brand,way,lat,lon,opens,closes,{fuel} FROM place").fetchall(); db.close()
+    columns = {c[1]: c[2] for c in db.execute("PRAGMA table_info(place)")}
+    fuel = "fuel" if "fuel" in columns else "0"
+    label = "name" if "name" in columns else "NULL"
+    rows = db.execute(f"SELECT kind,brand,way,lat,lon,opens,closes,{fuel},{label} FROM place").fetchall()
+    db.close()
+    if candidate:
+        if columns.get("name") != "TEXT": faults.append(f"{name} 缺少名稱欄位")
+        if any(not isinstance(r[8], str) or r[8] != r[8].strip() or (r[8] and not r[8].isprintable())
+               or (r[0] == 2 and len(r[8]) > 24) for r in rows):
+            faults.append(f"{name} 名稱格式錯誤")
     if len(body) != info["bytes"] or hashlib.sha256(body).hexdigest() != info["sha256"] or len(rows) != info["count"]: faults.append(f"{name} 與版本檔不符")
     if info.get("region") != name.split("-")[0]: faults.append(f"{name} 的國家代碼不符")
     return info, rows
@@ -47,7 +55,7 @@ def check(old_dir, new_dir, report=None):
         if not any((Path(new_dir) / (name + ext)).exists() for ext in (".json", ".wmplaces")):
             missing.append(f"**{name} 這次沒有更新，因為無法讀取來源資料。**")
             continue
-        (old_info, old), (info, new) = load(old_dir, name, faults), load(new_dir, name, faults)
+        (old_info, old), (info, new) = load(old_dir, name, faults), load(new_dir, name, faults, candidate=True)
         if info["version"] > date.today().isoformat():
             faults.append(f"{name} 版本日期晚於今天")
         added, removed, moved, edited = compare(old, new)
@@ -57,13 +65,18 @@ def check(old_dir, new_dir, report=None):
                 faults.append(f"{name} 地點有變動，但版本沒有提高")
         version = info["version"] if name in changed else "地點未變，保留原版"
         lines += [f"## {name} {old_info['version']} → {version}", "", "| 種類 | 原本 | 現在 | 新增 | 移除 | 搬動 | 其他修改 |", "| --- | --- | --- | --- | --- | --- | --- |"]
+        names = []
         was, now = Counter(r[:2] for r in old), Counter(r[:2] for r in new)
         for key in sorted(set(was) | set(now)):
             count = lambda rows: sum(r[:2] == key for r in rows)
             lines.append(f"| {NAMES.get(key, key)} | {was[key]} | {now[key]} | {count(added)} | {count(removed)} | {sum(m[1][:2] == key for m in moved)} | {count(edited)} |")
             if key not in NAMES: faults.append(f"不認得的種類 {key}")
+            # A source that suddenly loses its names must not wipe them from the App.
+            named = [sum(r[:2] == key and bool(r[8]) for r in rows) for rows in (old, new)]
+            names.append(f"{NAMES.get(key, key)} {named[0]} → {named[1]}")
+            if named[1] < named[0] * (1 - LIMIT): faults.append(f"{NAMES.get(key, key)} 的店名從 {named[0]} 個減為 {named[1]} 個，超過 {LIMIT:.0%}")
             if abs(now[key] - was[key]) > LIMIT * max(1, was[key]): faults.append(f"{NAMES.get(key, key)} 從 {was[key]} 變成 {now[key]}，超過 {LIMIT:.0%}")
-        lines.append("")
+        lines += ["", "有店名：" + "、".join(names), ""]
         for title, rows in (("新增", added), ("移除", removed)):
             if rows: details += [f"<details><summary>{name} {title} {len(rows)}</summary>", ""] + [f"- {NAMES.get(r[:2])} [{r[3]:.5f}, {r[4]:.5f}](https://www.openstreetmap.org/?mlat={r[3]}&mlon={r[4]}#map=18/{r[3]}/{r[4]})" for r in rows[:40]] + ["", "</details>", ""]
         if moved: details += [f"<details><summary>{name} 搬動 {len(moved)}</summary>", ""] + [f"- {NAMES.get(a[:2])} {d:.0f} 公尺，現在在 [{b[3]:.5f}, {b[4]:.5f}](https://www.openstreetmap.org/?mlat={b[3]}&mlon={b[4]}#map=18/{b[3]}/{b[4]})" for d, a, b in moved[:40]] + ["", "</details>", ""]

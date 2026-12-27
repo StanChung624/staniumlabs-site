@@ -145,9 +145,12 @@ class Offline(unittest.TestCase):
         return {p.name: p.read_bytes() for p in self.pub.iterdir()}
 
     def baseline(self):
+        self.stores()
+        return self.baseline_files()
+
+    def baseline_files(self):
         for file, data in zip(fetch.ROAD, (CSV, CPC)):
             (self.raw / file).write_bytes(data)
-        self.stores()
         subprocess.run([sys.executable, update.HERE / "build.py", self.raw, self.pub],
                        stdout=subprocess.DEVNULL, check=True)
         return self.snapshot()
@@ -226,6 +229,58 @@ class Offline(unittest.TestCase):
         self.addCleanup(db.close)
         self.assertEqual(db.execute("SELECT opens,closes FROM place WHERE kind=1 ORDER BY lat LIMIT 4").fetchall(),
                          [(None, None)] * 3 + [(480, 1440)])
+
+    def named(self, names, version):
+        self.stores(version)
+        data = json.loads((self.raw / "osm.json").read_text())
+        for element, name in zip(data["elements"], names):
+            element["tags"]["name"] = name
+        (self.raw / "osm.json").write_text(json.dumps(data))
+
+    def saved_names(self):
+        db = sqlite3.connect(self.pub / "tw-stores.wmplaces")
+        self.addCleanup(db.close)
+        return [r[0] for r in db.execute("SELECT name FROM place ORDER BY lat")]
+
+    def test_shop_names(self):
+        self.baseline()
+        self.named(["7-ELEVEN 鵝鑾鼻門市", "7-ELEVEN", "統一超商(龍門)"], "2025-02-01")
+        report = self.run_update(0)
+        self.assertEqual(self.saved_names(), ["鵝鑾鼻門市", "", "龍門門市"] + [""] * 17)
+        self.assertIn("7-ELEVEN 0 → 2", report)
+
+    def test_renamed_shop(self):
+        self.named(["甲門市"] * 20, "2025-01-01")
+        self.baseline_files()
+        self.named(["乙門市"] + ["甲門市"] * 19, "2025-02-01")
+        self.assertIn("| 7-ELEVEN | 20 | 20 | 0 | 0 | 0 | 1 |", self.run_update(0))
+        self.assertEqual(self.saved_names()[0], "乙門市")
+
+    def test_lost_names_refused(self):
+        self.named(["甲門市"] * 20, "2025-01-01")
+        before = self.baseline_files()
+        self.stores("2025-02-01")
+        self.assertIn("店名從 20 個減為 0 個", self.run_update(1))
+        self.assertEqual(before, self.snapshot())
+
+    def test_file_without_names_refused(self):
+        self.baseline()
+        new = self.root / "new"
+        new.mkdir()
+        for name in ("tw-road", "tw-stores"):
+            file = new / (name + ".wmplaces")
+            file.write_bytes((self.pub / file.name).read_bytes())
+            db = sqlite3.connect(file)
+            db.execute("ALTER TABLE place DROP COLUMN name")
+            db.commit()
+            db.close()
+            info = json.loads((self.pub / (name + ".json")).read_text())
+            data = file.read_bytes()
+            info.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+            (new / (name + ".json")).write_text(json.dumps(info))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(update.check.check(self.pub, new, self.root / "r.md")[0], 1)
+        self.assertIn("缺少名稱欄位", (self.root / "r.md").read_text())
 
     def test_partial(self):
         self.baseline()
