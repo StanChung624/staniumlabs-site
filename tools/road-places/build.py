@@ -40,17 +40,23 @@ def direction(name):
         if any(k in name for k in keys): return way
     return ""
 
+CLOSED = re.compile("停業|暫停營業|籌備|歇業|整修")
+
 def road():
     confirmed = {(f["area"], f["way"]): f["fuel"] for f in FIXES if "fuel" in f}
     rows = []   # name, kind, lat, lon, way, hours, brand, address
     for s in json.load(open(f"{raw}/cpc.json", encoding="utf-8-sig")):
         if s["類別"] == "漁船站" or str(s["營業中"]) != "1": continue
+        # Some stations stay listed as open while the name says they are not.
+        if CLOSED.search(s["站名"]): print("暫不列入", log_name(s["站名"])); continue
+        if not s["站名"].strip(): raise ValueError("加油站沒有站名")
         at = float(s["緯度"]), float(s["經度"])
         if not (BOX[0] < at[0] < BOX[1] and BOX[2] < at[1] < BOX[3]): print("座標超出範圍", log_name(s["站名"]), at); continue
         way = direction(s["站名"]) if str(s["國道高速公路"]) == "1" else ""
         rows.append((s["站名"], "fuel", *at, way, s["營業時間"].strip(), 1, s["地址"]))
     for a in csv.DictReader(open(f"{raw}/service-areas.csv", encoding="utf-8-sig")):
         if not a["國道"].startswith("國"): continue
+        if not a["服務區名稱"].strip(): raise ValueError("服務區沒有名稱")
         rows.append((a["服務區名稱"] + "服務區", "rest", float(a["緯度"]), float(a["經度"]), {"北上": "N", "南下": "S"}.get(a["方位"].strip(), "NS"), "", 0, a["地址"]))
     for name in sorted({r[0] for r in rows if r[1] == "rest"}):
         pair = [r for r in rows if r[0] == name and r[1] == "rest" and r[4] in ("N", "S")]
@@ -87,6 +93,9 @@ def store_name(tags, brand):
         text = re.sub(r"[（(][^()（）]*主題商店[）)]", "", text)
         text = re.sub(r"[][()（）【】－–—-]", "", BRANDS.sub("", text)).strip()
         text = re.sub(r"(門市|店)(?:\1)+$", r"\1", text)
+        # Han characters with a few letters or digits. Anything else is no branch name.
+        if not re.fullmatch(r"[㐀-鿿0-9A-Za-z]+", text) or len(re.findall(r"[A-Za-z]", text)) > 6 or len(re.findall(r"\d", text)) > 4: continue
+        if re.search(r"未知|不明|不詳|測試|電話|店長|先生|小姐|[停歇]業|關閉", text): continue
         if not re.search(r"[㐀-鿿]", text) or text in ("門市", "店", "超商", "商店"): continue
         if re.search(r"公司|企業社|股份|\d{5}|\d號|[路街巷弄段]\d|[縣市].+[區鄉鎮].+[路街]", text): continue
         # Ambiguous source labels: an unrelated business, co-brand or street.

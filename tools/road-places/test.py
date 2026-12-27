@@ -249,6 +249,30 @@ class Offline(unittest.TestCase):
         self.assertEqual(self.saved_names(), ["鵝鑾鼻門市", "", "龍門門市"] + [""] * 17)
         self.assertIn("7-ELEVEN 0 → 2", report)
 
+    def test_untrusted_names(self):
+        self.baseline()
+        self.named(["店長 王小明 0912 345 678", "東京駅 Tokyo Station", "とうきょう", "未知", "Fresh愿橋門市", "7-ELEVEN 中正二店"], "2025-02-01")
+        self.run_update(0)
+        self.assertEqual(self.saved_names()[:6], ["", "", "", "", "Fresh愿橋門市", "中正二店"])
+
+    def test_closed_stations(self):
+        stations = json.loads(CPC)
+        for station, name in zip(stations, ("甲(115/12/01暫停營業)", "乙(籌備中)", "丙(加油站整修暫停營業)")):
+            station["站名"] = name
+        self.stores()
+        (self.raw / "service-areas.csv").write_bytes(CSV)
+        (self.raw / "cpc.json").write_text(json.dumps(stations))
+        subprocess.run([sys.executable, update.HERE / "build.py", self.raw, self.pub], stdout=subprocess.DEVNULL, check=True)
+        db = sqlite3.connect(self.pub / "tw-road.wmplaces")
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM place WHERE kind=1").fetchone()[0], 997)
+
+    def test_nameless_area_refused(self):
+        before = self.baseline()
+        (self.raw / "service-areas.csv").write_bytes(CSV.replace("測試3,".encode(), b","))
+        self.assertIn("建立資料庫失敗", self.run_update(1))
+        self.assertEqual(before, self.snapshot())
+
     def test_renamed_shop(self):
         self.named(["甲門市"] * 20, "2025-01-01")
         self.baseline_files()
