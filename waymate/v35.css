@@ -25,3 +25,17 @@ dialog img {aspect-ratio:1320/2868}
 @media(max-width:760px){
   .hero {background-image:linear-gradient(180deg,#061b2c90,#05243044 40%,#052430 85%),linear-gradient(90deg,#011f2ecc,#011f2e60 80%,transparent),url(images/v23/scene.webp)}
 }
+
+.more-links {display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;margin-top:14px}
+.more-links .learn-web {margin:0}
+.games {
+  display:inline-flex;align-items:center;gap:7px;min-height:44px;
+  padding:0 17px;border-radius:24px;background:#ffdfa1;color:var(--bg);
+  font-size:15px;font-weight:700;white-space:nowrap;
+}
+.games span {font-size:13px;font-weight:500}
+.games:hover {background:var(--mint)}
+@media(max-width:760px){
+  .more-links {margin:10px 0 20px;gap:6px 14px}
+  .games {font-size:14px;padding:0 12px;gap:5px}
+}
